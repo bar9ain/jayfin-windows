@@ -141,7 +141,7 @@ fn secret_set(key: &str, value: Option<&str>) {
 
 // ---------------------------------------------------------------- Persistence
 
-fn data_dir() -> PathBuf {
+pub fn data_dir() -> PathBuf {
     let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));

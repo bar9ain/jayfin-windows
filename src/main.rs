@@ -4,6 +4,7 @@ mod image_loader;
 mod jellyfin;
 mod mpv;
 mod player;
+mod settings;
 mod shot;
 mod store;
 mod task;
@@ -19,12 +20,13 @@ use eframe::egui::{
 };
 
 use jellyfin::{Client, ItemQuery};
-use player::{PlayRequest, PlayerEvent, PlayerHandle};
+use player::{PlayRequest, PlayerEvent};
 use store::SourceStore;
 use theme::*;
 use ui::detail::DetailScreen;
 use ui::home::HomeScreen;
 use ui::library::LibraryScreen;
+use ui::player::PlayerAction;
 use ui::sources::{SourcesAction, SourcesScreen};
 use ui::{Action, Route};
 
@@ -41,7 +43,7 @@ struct JayfinApp {
     sources: Option<SourcesScreen>,
     search: String,
     hwdec: bool,
-    player: Option<PlayerHandle>,
+    player: Option<ui::player::PlayerView>,
     player_tx: Sender<PlayerEvent>,
     player_rx: Receiver<PlayerEvent>,
     toast: Option<String>,
@@ -107,20 +109,33 @@ impl JayfinApp {
     }
 
     fn play(&mut self, ctx: &egui::Context, item: jellyfin::BaseItem, start_ticks: Option<i64>) {
+        self.play_source(ctx, item, start_ticks, None);
+    }
+
+    fn play_source(
+        &mut self,
+        ctx: &egui::Context,
+        item: jellyfin::BaseItem,
+        start_ticks: Option<i64>,
+        media_source_id: Option<String>,
+    ) {
         let Some(client) = self.client.clone() else {
             return;
         };
-        if let Some(p) = self.player.take() {
-            p.quit();
-        }
+        // Drop phiên cũ trước (huỷ render context khi context GL đang current).
+        self.player = None;
         match player::start(
-            client,
-            PlayRequest { item, start_ticks },
+            client.clone(),
+            PlayRequest {
+                item,
+                start_ticks,
+                media_source_id,
+            },
             self.hwdec,
             self.player_tx.clone(),
-            ctx.clone(),
+            ctx,
         ) {
-            Ok(h) => self.player = Some(h),
+            Ok(p) => self.player = Some(ui::player::PlayerView::new(p, &client, ctx)),
             Err(e) => self.toast = Some(e),
         }
     }
@@ -397,6 +412,12 @@ impl JayfinApp {
         });
     }
 
+    fn close_player(&mut self, ctx: &egui::Context) {
+        if self.player.take().is_some() && ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+        }
+    }
+
     fn back(&mut self) {
         if self.sources.is_some() && self.client.is_some() {
             self.sources = None;
@@ -445,7 +466,6 @@ impl JayfinApp {
     }
 }
 
-
 impl eframe::App for JayfinApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
@@ -464,6 +484,14 @@ impl eframe::App for JayfinApp {
                 "series" => {
                     if let Some(i) = self.home.find(|i| i.is_series()) {
                         self.push(Route::Item(i));
+                    }
+                }
+                "play" => {
+                    let q = arg.to_lowercase();
+                    if let Some(i) = self.home.find(|i| {
+                        i.can_play() && !i.is_series() && i.name().to_lowercase().contains(&q)
+                    }) {
+                        self.play(&ctx, i, None);
                     }
                 }
                 "library" => {
@@ -487,8 +515,10 @@ impl eframe::App for JayfinApp {
         // Sự kiện từ player: xem xong → làm mới tiến độ.
         while let Ok(ev) = self.player_rx.try_recv() {
             match ev {
-                PlayerEvent::Finished => {
-                    self.player = None;
+                PlayerEvent::Finished(id) => {
+                    if self.player.as_ref().is_some_and(|p| p.id() == id) {
+                        self.close_player(&ctx);
+                    }
                     if let Some(c) = &self.client {
                         self.home.reload(&ctx, c);
                     }
@@ -504,9 +534,7 @@ impl eframe::App for JayfinApp {
             updater::Event::Toast(msg) => self.toast = Some(msg),
             updater::Event::Restart => match updater::relaunch() {
                 Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-                Err(e) => {
-                    self.toast = Some(format!("Đã cập nhật xong, hãy mở lại app. ({e})"))
-                }
+                Err(e) => self.toast = Some(format!("Đã cập nhật xong, hãy mở lại app. ({e})")),
             },
         }
         let back = ctx.input(|i| {
@@ -514,7 +542,30 @@ impl eframe::App for JayfinApp {
                 || (i.modifiers.alt && i.key_pressed(Key::ArrowLeft))
         });
         if back {
-            self.back();
+            if self.player.is_some() {
+                self.close_player(&ctx);
+            } else {
+                self.back();
+            }
+        }
+
+        if let Some(view) = &mut self.player {
+            let action = egui::CentralPanel::default()
+                .frame(Frame::new().fill(Color32::BLACK))
+                .show(ui, |ui| view.ui(ui))
+                .inner;
+            match action {
+                PlayerAction::None => {}
+                PlayerAction::Close => self.close_player(&ctx),
+                PlayerAction::Play(item) => self.play(&ctx, item, None),
+                PlayerAction::SwitchSource {
+                    item,
+                    source_id,
+                    ticks,
+                } => self.play_source(&ctx, item, Some(ticks), Some(source_id)),
+            }
+            self.toast_ui(&ctx);
+            return;
         }
 
         egui::CentralPanel::default()
@@ -542,10 +593,8 @@ impl eframe::App for JayfinApp {
         self.updater.dialog_ui(&ctx);
     }
 
-    fn on_exit(&mut self) {
-        if let Some(p) = self.player.take() {
-            p.quit();
-        }
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.player = None;
     }
 }
 
@@ -558,6 +607,7 @@ fn main() -> eframe::Result {
             .with_icon(icon)
             .with_inner_size(shot::window_size().unwrap_or([1280.0, 800.0]))
             .with_min_inner_size([720.0, 520.0]),
+        renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
     eframe::run_native(

@@ -8,11 +8,12 @@ Khi port một màn hình, đọc code Swift tương ứng ở `../jayfin/Jayfin
 - **Rust + eframe/egui 0.37** (cùng stack với `../vcine-windows`): 1 file exe native Win32, không cần runtime
   (.NET / WebView2 / Electron), chạy từ Windows 10 trở lên, x64.
 - **libmpv** cho phát video — giống app iOS (MPVKit): direct-play mọi container/codec (MKV, HEVC, AV1, ASS…),
-  giải mã phần cứng D3D11 (`hwdec=auto-safe`), `vo=gpu-next`. Nạp động `libmpv-2.dll` bằng `libloading`,
+  giải mã phần cứng (`hwdec=auto-safe`), `vo=libmpv` render OpenGL vào cửa sổ app. Nạp động `libmpv-2.dll` bằng `libloading`,
   build không cần import lib.
 - Không dùng .NET/WinUI và Electron theo yêu cầu.
 
 ## Stack
+- eframe dùng renderer **glow** (OpenGL, `default-features = false`, không wgpu) để mpv vẽ video qua render API.
 - egui 0.37: `App::ui(&mut self, ui, frame)`, `egui::Panel::top`, `CentralPanel::show(ui, ..)`, `Id::new` deprecated.
 - `egui_extras` (svg, image, http, webp) tải poster/backdrop từ URL; URL ảnh mang `api_key` (không gắn header được).
 - `ureq` 3 blocking, luôn gọi trong thread nền qua `task::Task` (mpsc + `request_repaint`).
@@ -25,9 +26,12 @@ Khi port một màn hình, đọc code Swift tương ứng ở `../jayfin/Jayfin
   episodes, next_up, playback_info, stream_url, delivery_url, report Playing/Progress/Stopped). Header
   `Authorization: MediaBrowser Client="Jayfin", Device, DeviceId, Version, Token`.
 - `src/store.rs` — `Source` / `SourceStore` / `sign_in()` (tự dùng user public không mật khẩu khi để trống username).
-- `src/mpv.rs` — binding libmpv tối thiểu (create/option/command/property/wait_event).
+- `src/mpv.rs` — binding libmpv tối thiểu (create/option/command/property/wait_event) + `RenderContext`
+  (`mpv_render_context` OpenGL, `wglGetProcAddress`; tạo/vẽ/huỷ khi context GL current — trong `App::ui` hoặc paint callback).
 - `src/player.rs` — phiên phát: PlaybackInfo → stream `Videos/{id}/stream.{ext}?Static=true` → mpv,
-  gắn phụ đề/audio ngoài sau FILE_LOADED, báo tiến độ mỗi 10s, Stopped khi đóng.
+  gắn phụ đề/audio ngoài sau FILE_LOADED (bật phụ đề ngoài mặc định, không có thì cái đầu — như iOS), báo tiến độ
+  mỗi 10s, Stopped khi đóng. `Player` phải drop trên thread UI (huỷ render context trước khi tắt mpv).
+- `src/settings.rs` — kiểu phụ đề (`%APPDATA%Jayfinsubtitle-style.json`) → option `sub-*` của mpv.
 - `src/ui/` — `home` (hero + Xem tiếp + hàng theo thư viện), `library` (lưới phân trang + sắp xếp, dùng cả
   cho tìm kiếm), `detail` (phim / series với mùa + tập), `sources` (danh sách + form máy chủ), `widgets`.
 - `src/image_loader.rs` — loader ảnh HTTP (thêm sau egui_extras → được thử trước): giải mã ở thread nền và thu nhỏ theo
@@ -64,14 +68,17 @@ Không có công cụ chụp desktop → app tự chụp cửa sổ của nó (d
 ```bash
 JAYFIN_SCREENSHOT=out.png JAYFIN_SCREENSHOT_DELAY=12 JAYFIN_OPEN=series JAYFIN_WINDOW=1280x1400 ./target/debug/jayfin-windows.exe
 ```
-`JAYFIN_OPEN` = `detail` | `series` | `library` | `search:<từ>` | `sources` | `add`. `JAYFIN_SCROLL=<px>` cuộn Home xuống
+`JAYFIN_OPEN` = `detail` | `series` | `library` | `search:<từ>` | `sources` | `add` | `play[:<tên>]` (phát mục đầu tiên / mục có tên chứa `<tên>`;
+**báo tiến độ thật** lên máy chủ). `JAYFIN_MPV_LOG=<file>` ghi log mpv (log có api_key — để trong scratchpad, xoá sau). Kèm `JAYFIN_PLAYER_MENU=subs|audio|speed|source|style` (thêm `+` mở menu con) để chụp menu player. `JAYFIN_SCROLL=<px>` cuộn Home xuống
 (cửa sổ bị giới hạn theo chiều cao màn hình, ~1080). Ảnh ra để trong scratchpad, không commit.
 Bản dev đã bật `opt-level = 3` cho dependency (giải mã JPEG/WebP ở debug rất chậm).
 
 ## Player — hiện trạng & hướng tiếp
-- Giai đoạn 1 (hiện tại): mpv mở **cửa sổ riêng** với OSC mặc định của mpv (Space, ←/→, f, j/#, chuột).
-- Tiếp theo: nhúng vào cửa sổ app qua render API OpenGL (`mpv_render_context` + glow callback của eframe)
-  để vẽ control egui đè lên video như `PlayerView.swift`; chọn audio/phụ đề, style phụ đề, auto-play tập kế.
+- Video vẽ trong cửa sổ app (`Player::video_shape` = paint callback egui_glow phủ toàn cửa sổ, mpv tự letterbox), control
+  `ui/player.rs` vẽ đè (port `PlayerView.swift`, issue #1): thanh trên + menu tự vẽ Phụ đề (+ bảng Kiểu phụ đề), Âm thanh
+  (+ Tăng âm 100–300%), Nguồn (khi >1 MediaSource), Tốc độ (+ Tốc độ khung hình = speed fps/fps gốc); tua 10s, tập
+  trước/sau; thanh tua; thẻ 4K/HDR/codec/fps + độ tuổi. Phím: Space/K, ←/→, ↑/↓ âm lượng, M, F/F11, Esc, Alt+←.
+- Chưa có: auto-play tập kế (Up next), nhớ audio theo series, cử chỉ.
 - Chưa port: Settings đầy đủ, SearchHistory, Genres/Studios tabs của Library, xoá khỏi Xem tiếp.
 
 ## Lệnh

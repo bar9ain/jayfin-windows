@@ -1,6 +1,6 @@
 //! Công cụ chụp màn hình khi phát triển (giống các biến `JAYFIN_*` debug của app iOS):
 //!   JAYFIN_SCREENSHOT=out.png  chụp cửa sổ sau `JAYFIN_SCREENSHOT_DELAY` giây (mặc định 8) rồi thoát.
-//!   JAYFIN_OPEN=detail | series | library | search:<từ> | sources   mở thẳng một màn hình sau khi Home tải xong.
+//!   JAYFIN_OPEN=detail | series | library | search:<từ> | sources | play   mở thẳng một màn hình sau khi Home tải xong.
 //!   JAYFIN_WINDOW=1280x1400  kích thước cửa sổ khi mở.
 
 use std::path::PathBuf;
@@ -45,6 +45,11 @@ impl Shot {
         }
         ctx.request_repaint_after(Duration::from_millis(200));
     }
+}
+
+/// Đang chạy chế độ chụp màn hình (player giữ control luôn hiện).
+pub fn active() -> bool {
+    std::env::var_os("JAYFIN_SCREENSHOT").is_some()
 }
 
 pub fn open_target() -> Option<String> {
