@@ -1,7 +1,8 @@
-# Phát hành bản mới lên GitHub Releases (repo bar9ain/jayfin-windows).
+﻿# Phát hành bản mới lên GitHub Releases (repo bar9ain/jayfin-windows).
 #   1. Tăng `version` trong Cargo.toml, commit + push.
 #   2. powershell -ExecutionPolicy Bypass -File scripts\release.ps1 [-Notes "Ghi chú…"]
-# App tự cập nhật bằng asset `jayfin-windows.exe`; file zip (exe + libmpv-2.dll) dành cho cài mới.
+# Asset: jayfin-windows-vX-setup.exe (trình cài, Inno Setup), jayfin-windows.exe (app tự cập nhật bằng file này),
+# jayfin-windows-vX-x64.zip (exe + libmpv-2.dll, bản không cần cài).
 # Token lấy từ git credential của github.com (user oauth2), giống remote origin.
 param(
     [string]$Notes = "",
@@ -23,14 +24,22 @@ if ($LASTEXITCODE -ne 0) { throw "git push lỗi." }
 cargo build --release
 if ($LASTEXITCODE -ne 0) { throw "Build lỗi." }
 
-$Dist = Join-Path $Root "dist"
-New-Item -ItemType Directory -Force $Dist | Out-Null
-Copy-Item target\release\jayfin-windows.exe $Dist -Force
-if (-not (Test-Path libmpv\libmpv-2.dll)) { throw "Thiếu libmpv\libmpv-2.dll (chạy scripts\fetch-libmpv.ps1)." }
-Copy-Item libmpv\libmpv-2.dll $Dist -Force
+$Exe = Join-Path $Root "target\release\jayfin-windows.exe"
+$Dll = Join-Path $Root "libmpv\libmpv-2.dll"
+if (-not (Test-Path $Dll)) { throw "Thiếu libmpv\libmpv-2.dll (chạy scripts\fetch-libmpv.ps1)." }
+
+# Bản zip (giải nén là chạy).
 $Zip = Join-Path $Root "target\jayfin-windows-$Tag-x64.zip"
 Remove-Item $Zip -ErrorAction SilentlyContinue
-Compress-Archive -Path "$Dist\jayfin-windows.exe", "$Dist\libmpv-2.dll" -DestinationPath $Zip
+Compress-Archive -Path $Exe, $Dll -DestinationPath $Zip
+
+# Trình cài (Inno Setup).
+$Iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") |
+    Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $Iscc) { throw "Chưa cài Inno Setup (winget install JRSoftware.InnoSetup)." }
+& $Iscc /Q "/DAppVersion=$Version" installer\jayfin.iss
+if ($LASTEXITCODE -ne 0) { throw "Build trình cài lỗi." }
+$Setup = Join-Path $Root "target\jayfin-windows-$Tag-setup.exe"
 
 $cred = "protocol=https`nhost=github.com`nusername=oauth2`n`n" | git credential fill
 $Token = ($cred | Where-Object { $_ -like "password=*" }) -replace '^password=', ''
@@ -49,7 +58,7 @@ $rel = Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/$Repo/r
     -Body ([Text.Encoding]::UTF8.GetBytes($body)) -ContentType "application/json; charset=utf-8"
 
 $upload = $rel.upload_url -replace '\{.*\}$', ''
-foreach ($f in @("$Dist\jayfin-windows.exe", $Zip)) {
+foreach ($f in @($Setup, $Exe, $Zip)) {
     $name = Split-Path $f -Leaf
     Write-Host "Tải lên $name…"
     Invoke-RestMethod -Method Post -Uri "$upload`?name=$name" -Headers $Headers `

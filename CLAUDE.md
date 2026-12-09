@@ -76,6 +76,9 @@ cargo run
 cargo build --release   # build: dist\ = target\release\jayfin-windows.exe + libmpv-2.dll
 ```
 Phát hành: tăng `version` trong `Cargo.toml`, commit, rồi `powershell -ExecutionPolicy Bypass -File scripts\release.ps1 -Notes "…"`
-(push, build, tạo release `v<version>` với `jayfin-windows.exe` cho auto-update + zip exe+dll cho cài mới).
+(push, build, tạo release `v<version>` với `jayfin-windows-vX-setup.exe` (trình cài), `jayfin-windows.exe` cho
+auto-update, zip exe+dll). Trình cài: Inno Setup 6 (`winget install JRSoftware.InnoSetup`), script `installer\jayfin.iss`
++ `installer\Vietnamese.isl` (Inno không có sẵn tiếng Việt; file .iss/.isl phải UTF-8 **có BOM**). Cài cho từng
+người dùng vào `%LOCALAPPDATA%\Programs\Jayfin` (không cần admin) để updater trong app vẫn ghi đè exe được.
 Commit không ghi Claude (không có dòng Co-Authored-By); author `bar9ain`.
 `libmpv\` và `*.dll` đã gitignore.
