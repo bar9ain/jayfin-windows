@@ -1,0 +1,26 @@
+[package]
+name = "jayfin-windows"
+version = "0.1.0"
+edition = "2024"
+description = "Jayfin — Jellyfin client for Windows 10/11"
+
+[dependencies]
+eframe = "0.37.0"
+egui_extras = { version = "0.37.0", features = ["svg", "image", "http", "webp"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+ureq = { version = "3.5.2", features = ["json"] }
+keyring = { version = "3", features = ["windows-native"] }
+libloading = "0.8"
+uuid = { version = "1", features = ["v4", "serde"] }
+url = "2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
+
+# Giải mã ảnh (jpeg/webp) trong bản debug rất chậm nếu không tối ưu dependency.
+[profile.dev.package."*"]
+opt-level = 3

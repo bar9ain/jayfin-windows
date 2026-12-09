@@ -1,0 +1,7 @@
+/target
+.env
+.env.*
+# libmpv (tải bằng scripts/fetch-libmpv.ps1, không commit)
+/libmpv
+*.dll
+/dist

@@ -1,0 +1,75 @@
+# jayfin-windows
+
+App Jellyfin cho Windows 10/11 — bản desktop của app iOS **Jayfin** (`../jayfin`, SwiftUI + MPVKit).
+Khi port một màn hình, đọc code Swift tương ứng ở `../jayfin/Jayfin/` để lấy đúng endpoint/tham số
+(vd. `Core/API/JellyfinClient+Library.swift`, `Features/Home/HomeModel.swift`), đừng đoán API.
+
+## Vì sao chọn stack này
+- **Rust + eframe/egui 0.37** (cùng stack với `../vcine-windows`): 1 file exe native Win32, không cần runtime
+  (.NET / WebView2 / Electron), chạy từ Windows 10 trở lên, x64.
+- **libmpv** cho phát video — giống app iOS (MPVKit): direct-play mọi container/codec (MKV, HEVC, AV1, ASS…),
+  giải mã phần cứng D3D11 (`hwdec=auto-safe`), `vo=gpu-next`. Nạp động `libmpv-2.dll` bằng `libloading`,
+  build không cần import lib.
+- Không dùng .NET/WinUI và Electron theo yêu cầu.
+
+## Stack
+- egui 0.37: `App::ui(&mut self, ui, frame)`, `egui::Panel::top`, `CentralPanel::show(ui, ..)`, `Id::new` deprecated.
+- `egui_extras` (svg, image, http, webp) tải poster/backdrop từ URL; URL ảnh mang `api_key` (không gắn header được).
+- `ureq` 3 blocking, luôn gọi trong thread nền qua `task::Task` (mpsc + `request_repaint`).
+- `keyring` (windows-native) lưu mật khẩu + access token vào Windows Credential Manager (service `Jayfin`,
+  key `pw.<uuid>` / `token.<uuid>`), thay Keychain bên iOS.
+- Danh sách máy chủ + DeviceId: `%APPDATA%\Jayfin\sources.json`.
+
+## Cấu trúc
+- `src/jellyfin.rs` — model (BaseItem, MediaSource…) + `Client` (auth, views, resume, items, item, seasons,
+  episodes, next_up, playback_info, stream_url, delivery_url, report Playing/Progress/Stopped). Header
+  `Authorization: MediaBrowser Client="Jayfin", Device, DeviceId, Version, Token`.
+- `src/store.rs` — `Source` / `SourceStore` / `sign_in()` (tự dùng user public không mật khẩu khi để trống username).
+- `src/mpv.rs` — binding libmpv tối thiểu (create/option/command/property/wait_event).
+- `src/player.rs` — phiên phát: PlaybackInfo → stream `Videos/{id}/stream.{ext}?Static=true` → mpv,
+  gắn phụ đề/audio ngoài sau FILE_LOADED, báo tiến độ mỗi 10s, Stopped khi đóng.
+- `src/ui/` — `home` (hero + Xem tiếp + hàng theo thư viện), `library` (lưới phân trang + sắp xếp, dùng cả
+  cho tìm kiếm), `detail` (phim / series với mùa + tập), `sources` (danh sách + form máy chủ), `widgets`.
+- `src/main.rs` — `JayfinApp`: thanh trên (logo, thư viện, tìm kiếm, menu máy chủ), stack điều hướng
+  (Alt+← / nút chuột Back để quay lại), nhận sự kiện player.
+- `assets/` — logo từ `../jayfin/Design/logo/kit` (lockup nền tối, icon 192px).
+
+## Quy ước UI
+- Text giao diện tiếng Việt. Accent Jayfin Red `#FF3B30`, nền `BG` gần đen; mọi màu là hằng số ở `theme.rs`
+  (theo `Design/logo/kit/GUIDELINES.md`). Font Segoe UI / Segoe UI Symbol (bold = Semibold).
+- **Luôn dark**: `theme::install` gọi `set_theme(Dark)` + `set_visuals_of(Theme::Dark, ..)` — chỉ `set_visuals`
+  là không đủ khi Windows ở light mode (widget sẽ trắng). `image_loading_spinners = false`.
+- Thanh trên là `egui::Area` lớp phủ (gradient trong suốt), vẽ **sau** CentralPanel; hero / ảnh nền trang chi tiết
+  tràn lên tận mép trên. Trang không có hero (Thư viện, Máy chủ) tự chừa `TOP_BAR_H`. Thanh trên chỉ có
+  nút back, logo, ô tìm kiếm, menu máy chủ — **không** có tab thư viện (người dùng đã bỏ; vào thư viện qua
+  "Xem tất cả" / tiêu đề hàng ở Home).
+- Ảnh luôn giữ tỉ lệ: `widgets::paint_image(.., Fit::Cover)` (cắt giữa bằng UV) cho poster, card, backdrop.
+  Không dùng `maintain_aspect_ratio(false)` trực tiếp (kéo méo).
+- Vẽ nội dung đè lên ảnh bằng `widgets::overlay` (new_child), không dùng `scope_builder` — nó chiếm chỗ
+  trong layout cha và kéo phần bên dưới dính lên hero.
+- Nút, card, pill, tab vẽ tay bằng painter trong `ui/widgets.rs` (bo tròn, hover animate bằng `hover_t`),
+  không dùng `egui::Button` mặc định cho UI chính. Icon (▶ ✓ kính lúp, chevron) vẽ bằng path, không dựa vào font.
+- `egui::Margin` là **i8** (tối đa 127) — đừng dùng cho khoảng lề lớn; căn giữa bằng rect tự tính (xem `sources.rs`).
+- Hàng cuộn ngang: `widgets::shelf_header` + `widgets::shelf` cùng `id` (nút ‹ › cuộn có animation).
+
+## Chụp màn hình khi phát triển (`src/shot.rs`)
+Không có công cụ chụp desktop → app tự chụp cửa sổ của nó (dùng dữ liệu máy chủ đang chọn):
+```bash
+JAYFIN_SCREENSHOT=out.png JAYFIN_SCREENSHOT_DELAY=12 JAYFIN_OPEN=series JAYFIN_WINDOW=1280x1400 ./target/debug/jayfin-windows.exe
+```
+`JAYFIN_OPEN` = `detail` | `series` | `library` | `search:<từ>` | `sources` | `add`. Ảnh ra để trong scratchpad, không commit.
+Bản dev đã bật `opt-level = 3` cho dependency (giải mã JPEG/WebP ở debug rất chậm).
+
+## Player — hiện trạng & hướng tiếp
+- Giai đoạn 1 (hiện tại): mpv mở **cửa sổ riêng** với OSC mặc định của mpv (Space, ←/→, f, j/#, chuột).
+- Tiếp theo: nhúng vào cửa sổ app qua render API OpenGL (`mpv_render_context` + glow callback của eframe)
+  để vẽ control egui đè lên video như `PlayerView.swift`; chọn audio/phụ đề, style phụ đề, auto-play tập kế.
+- Chưa port: Settings đầy đủ, SearchHistory, Genres/Studios tabs của Library, xoá khỏi Xem tiếp.
+
+## Lệnh
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\fetch-libmpv.ps1   # một lần: tải libmpv-2.dll vào libmpv\
+cargo run
+cargo build --release   # phát hành: copy target\release\jayfin-windows.exe + libmpv-2.dll cùng thư mục
+```
+`libmpv\` và `*.dll` đã gitignore.
