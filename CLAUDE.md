@@ -30,6 +30,9 @@ Khi port một màn hình, đọc code Swift tương ứng ở `../jayfin/Jayfin
   gắn phụ đề/audio ngoài sau FILE_LOADED, báo tiến độ mỗi 10s, Stopped khi đóng.
 - `src/ui/` — `home` (hero + Xem tiếp + hàng theo thư viện), `library` (lưới phân trang + sắp xếp, dùng cả
   cho tìm kiếm), `detail` (phim / series với mùa + tập), `sources` (danh sách + form máy chủ), `widgets`.
+- `src/updater.rs` — tự cập nhật từ GitHub Releases (repo public `bar9ain/jayfin-windows`): so `tag_name` với
+  `CARGO_PKG_VERSION`, tải asset `jayfin-windows.exe` → `<exe>.new`, đổi exe đang chạy thành `.old`, thay, chạy lại.
+  Tự kiểm tra khi mở bản release; menu máy chủ có "Kiểm tra cập nhật". `JAYFIN_UPDATE_URL` = JSON release giả để thử.
 - `src/main.rs` — `JayfinApp`: thanh trên (logo, thư viện, tìm kiếm, menu máy chủ), stack điều hướng
   (Alt+← / nút chuột Back để quay lại), nhận sự kiện player.
 - `assets/` — logo từ `../jayfin/Design/logo/kit` (lockup nền tối, icon 192px).
@@ -70,6 +73,9 @@ Bản dev đã bật `opt-level = 3` cho dependency (giải mã JPEG/WebP ở de
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\fetch-libmpv.ps1   # một lần: tải libmpv-2.dll vào libmpv\
 cargo run
-cargo build --release   # phát hành: copy target\release\jayfin-windows.exe + libmpv-2.dll cùng thư mục
+cargo build --release   # build: dist\ = target\release\jayfin-windows.exe + libmpv-2.dll
 ```
+Phát hành: tăng `version` trong `Cargo.toml`, commit, rồi `powershell -ExecutionPolicy Bypass -File scripts\release.ps1 -Notes "…"`
+(push, build, tạo release `v<version>` với `jayfin-windows.exe` cho auto-update + zip exe+dll cho cài mới).
+Commit không ghi Claude (không có dòng Co-Authored-By); author `bar9ain`.
 `libmpv\` và `*.dll` đã gitignore.

@@ -8,6 +8,7 @@ mod store;
 mod task;
 mod theme;
 mod ui;
+mod updater;
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 
@@ -47,6 +48,7 @@ struct JayfinApp {
     open: Option<String>,
     /// Id thư viện đang mở từ tab trên thanh trên.
     active_tab: Option<String>,
+    updater: updater::Updater,
 }
 
 impl JayfinApp {
@@ -57,6 +59,13 @@ impl JayfinApp {
         let client = store.current().and_then(|s| s.client());
         let sources = client.is_none().then(|| SourcesScreen::new(&store));
         let (player_tx, player_rx) = channel();
+        updater::cleanup_old();
+        let shot = shot::Shot::from_env();
+        let mut updater = updater::Updater::new();
+        // Tự kiểm tra khi mở app (bỏ qua bản debug và khi đang chụp màn hình).
+        if (!cfg!(debug_assertions) && shot.is_none()) || updater::test_url().is_some() {
+            updater.check(&cc.egui_ctx, false);
+        }
         Self {
             store,
             client,
@@ -69,9 +78,10 @@ impl JayfinApp {
             player_tx,
             player_rx,
             toast: None,
-            shot: shot::Shot::from_env(),
+            shot,
             open: shot::open_target(),
             active_tab: None,
+            updater,
         }
     }
 
@@ -173,13 +183,20 @@ impl JayfinApp {
         if logo.clicked() && self.client.is_some() {
             self.go_home();
         }
-        if self.client.is_none() || in_sources {
-            return;
-        }
+        let full = self.client.is_some() && !in_sources;
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
-            self.server_menu(ui);
-            self.search_box(ui);
+            if full {
+                self.server_menu(ui);
+            }
+            if let Some(v) = self.updater.available().map(str::to_owned) {
+                if updater::top_bar_pill(ui, &v) {
+                    self.updater.open_dialog();
+                }
+            }
+            if full {
+                self.search_box(ui);
+            }
         });
     }
 
@@ -332,6 +349,30 @@ impl JayfinApp {
                     &mut self.hwdec,
                     RichText::new("Giải mã video bằng GPU").size(14.0),
                 );
+                ui.separator();
+                let checking = self.updater.is_checking();
+                let label = if checking {
+                    "Đang kiểm tra cập nhật…"
+                } else {
+                    "Kiểm tra cập nhật"
+                };
+                if ui
+                    .add_enabled(
+                        !checking,
+                        egui::Button::new(RichText::new(label).size(14.0))
+                            .frame(false)
+                            .min_size(vec2(220.0, 30.0)),
+                    )
+                    .clicked()
+                {
+                    self.updater.check(ui.ctx(), true);
+                    ui.close();
+                }
+                ui.label(
+                    RichText::new(format!("Jayfin v{}", updater::CURRENT))
+                        .size(12.0)
+                        .color(MUTED),
+                );
             });
     }
 
@@ -455,6 +496,16 @@ impl eframe::App for JayfinApp {
                 PlayerEvent::Error(e) => self.toast = Some(e),
             }
         }
+        match self.updater.poll() {
+            updater::Event::None => {}
+            updater::Event::Toast(msg) => self.toast = Some(msg),
+            updater::Event::Restart => match updater::relaunch() {
+                Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                Err(e) => {
+                    self.toast = Some(format!("Đã cập nhật xong, hãy mở lại app. ({e})"))
+                }
+            },
+        }
         let back = ctx.input(|i| {
             i.pointer.button_pressed(PointerButton::Extra1)
                 || (i.modifiers.alt && i.key_pressed(Key::ArrowLeft))
@@ -485,6 +536,7 @@ impl eframe::App for JayfinApp {
 
         self.top_bar(&ctx);
         self.toast_ui(&ctx);
+        self.updater.dialog_ui(&ctx);
     }
 
     fn on_exit(&mut self) {
