@@ -41,7 +41,11 @@ if (-not $Iscc) { throw "Chưa cài Inno Setup (winget install JRSoftware.InnoSe
 if ($LASTEXITCODE -ne 0) { throw "Build trình cài lỗi." }
 $Setup = Join-Path $Root "target\jayfin-windows-$Tag-setup.exe"
 
-$cred = "protocol=https`nhost=github.com`nusername=oauth2`n`n" | git credential fill
+# Pipe chuỗi từ PowerShell 5.1 sang git làm hỏng dữ liệu ("missing protocol field") → đi qua file tạm + cmd.
+$credIn = [IO.Path]::GetTempFileName()
+[IO.File]::WriteAllText($credIn, "protocol=https`nhost=github.com`nusername=oauth2`n`n")
+$cred = cmd /c "git credential fill < `"$credIn`""
+Remove-Item $credIn
 $Token = ($cred | Where-Object { $_ -like "password=*" }) -replace '^password=', ''
 if (-not $Token) { throw "Không lấy được token GitHub từ git credential." }
 $Headers = @{ Authorization = "Bearer $Token"; Accept = "application/vnd.github+json"; "User-Agent" = "jayfin-release" }
