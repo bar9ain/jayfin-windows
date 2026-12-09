@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod image_loader;
 mod jellyfin;
 mod mpv;
 mod player;
@@ -54,6 +55,8 @@ struct JayfinApp {
 impl JayfinApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         egui_extras::install_image_loaders(&cc.egui_ctx);
+        // Thêm sau → được thử trước loader của egui_extras.
+        image_loader::SizedImageLoader::install(&cc.egui_ctx);
         theme::install(&cc.egui_ctx);
         let store = SourceStore::load();
         let client = store.current().and_then(|s| s.client());

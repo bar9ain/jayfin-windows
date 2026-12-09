@@ -30,6 +30,9 @@ Khi port một màn hình, đọc code Swift tương ứng ở `../jayfin/Jayfin
   gắn phụ đề/audio ngoài sau FILE_LOADED, báo tiến độ mỗi 10s, Stopped khi đóng.
 - `src/ui/` — `home` (hero + Xem tiếp + hàng theo thư viện), `library` (lưới phân trang + sắp xếp, dùng cả
   cho tìm kiếm), `detail` (phim / series với mùa + tập), `sources` (danh sách + form máy chủ), `widgets`.
+- `src/image_loader.rs` — loader ảnh HTTP (thêm sau egui_extras → được thử trước): giải mã ở thread nền và thu nhỏ theo
+  `maxWidth`/`maxHeight` trong URL, tối đa 4096 px. Cần vì proxy máy chủ có thể bỏ qua `maxWidth` (ảnh gốc TMDB 10000 px
+  vượt giới hạn texture 8192 → panic).
 - `src/updater.rs` — tự cập nhật từ GitHub Releases (repo public `bar9ain/jayfin-windows`): so `tag_name` với
   `CARGO_PKG_VERSION`, tải asset `jayfin-windows.exe` → `<exe>.new`, đổi exe đang chạy thành `.old`, thay, chạy lại.
   Tự kiểm tra khi mở bản release; menu máy chủ có "Kiểm tra cập nhật". `JAYFIN_UPDATE_URL` = JSON release giả để thử.
@@ -54,13 +57,15 @@ Khi port một màn hình, đọc code Swift tương ứng ở `../jayfin/Jayfin
   không dùng `egui::Button` mặc định cho UI chính. Icon (▶ ✓ kính lúp, chevron) vẽ bằng path, không dựa vào font.
 - `egui::Margin` là **i8** (tối đa 127) — đừng dùng cho khoảng lề lớn; căn giữa bằng rect tự tính (xem `sources.rs`).
 - Hàng cuộn ngang: `widgets::shelf_header` + `widgets::shelf` cùng `id` (nút ‹ › cuộn có animation).
+  Home: thư viện `tvshows` dùng `wide_card` (16:9, như Xem tiếp), thư viện khác dùng `poster_card`.
 
 ## Chụp màn hình khi phát triển (`src/shot.rs`)
 Không có công cụ chụp desktop → app tự chụp cửa sổ của nó (dùng dữ liệu máy chủ đang chọn):
 ```bash
 JAYFIN_SCREENSHOT=out.png JAYFIN_SCREENSHOT_DELAY=12 JAYFIN_OPEN=series JAYFIN_WINDOW=1280x1400 ./target/debug/jayfin-windows.exe
 ```
-`JAYFIN_OPEN` = `detail` | `series` | `library` | `search:<từ>` | `sources` | `add`. Ảnh ra để trong scratchpad, không commit.
+`JAYFIN_OPEN` = `detail` | `series` | `library` | `search:<từ>` | `sources` | `add`. `JAYFIN_SCROLL=<px>` cuộn Home xuống
+(cửa sổ bị giới hạn theo chiều cao màn hình, ~1080). Ảnh ra để trong scratchpad, không commit.
 Bản dev đã bật `opt-level = 3` cho dependency (giải mã JPEG/WebP ở debug rất chậm).
 
 ## Player — hiện trạng & hướng tiếp

@@ -129,7 +129,6 @@ impl HomeScreen {
         self.pending = Some(Task::spawn(ctx, move || load(c)));
     }
 
-
     /// Mục đầu tiên thoả điều kiện, tìm trong hero + các hàng (dùng cho JAYFIN_OPEN).
     pub fn find(&self, pred: impl Fn(&BaseItem) -> bool) -> Option<BaseItem> {
         let d = self.data.as_ref()?;
@@ -182,68 +181,71 @@ impl HomeScreen {
             return action;
         };
 
-        egui::ScrollArea::vertical()
-            .auto_shrink(false)
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                if data.featured.is_empty() {
-                    ui.add_space(TOP_BAR_H + 16.0);
-                } else {
-                    if self.hero.changed.elapsed() >= HERO_EVERY && !ui.ctx().is_pointer_over_egui()
-                    {
-                        let n = data.featured.len();
-                        self.hero.go((self.hero.index + 1) % n);
-                    }
-                    ui.ctx().request_repaint_after(HERO_EVERY);
-                    if let Some(a) = hero(ui, client, &data.featured, &mut self.hero) {
-                        action = a;
-                    }
+        let mut scroll = egui::ScrollArea::vertical().auto_shrink(false);
+        if let Some(y) = crate::shot::scroll_offset() {
+            scroll = scroll.vertical_scroll_offset(y);
+        }
+        scroll.show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            if data.featured.is_empty() {
+                ui.add_space(TOP_BAR_H + 16.0);
+            } else {
+                if self.hero.changed.elapsed() >= HERO_EVERY && !ui.ctx().is_pointer_over_egui() {
+                    let n = data.featured.len();
+                    self.hero.go((self.hero.index + 1) % n);
                 }
-                egui::Frame::new()
-                    .inner_margin(egui::Margin {
-                        left: PAGE_X as i8,
-                        right: 0,
-                        top: 0,
-                        bottom: 32,
-                    })
-                    .show(ui, |ui| {
-                        if !data.resume.is_empty() {
-                            widgets::shelf_header(ui, "resume", "Xem tiếp", false);
-                            widgets::shelf(ui, "resume", |ui| {
-                                for item in &data.resume {
-                                    if widgets::wide_card(ui, client, item, WIDE_W, true) {
-                                        action = Action::Play {
-                                            item: item.clone(),
-                                            start_ticks: None,
-                                        };
-                                    }
+                ui.ctx().request_repaint_after(HERO_EVERY);
+                if let Some(a) = hero(ui, client, &data.featured, &mut self.hero) {
+                    action = a;
+                }
+            }
+            egui::Frame::new()
+                .inner_margin(egui::Margin {
+                    left: PAGE_X as i8,
+                    right: 0,
+                    top: 0,
+                    bottom: 32,
+                })
+                .show(ui, |ui| {
+                    if !data.resume.is_empty() {
+                        widgets::shelf_header(ui, "resume", "Xem tiếp", false);
+                        widgets::shelf(ui, "resume", |ui| {
+                            for item in &data.resume {
+                                if widgets::wide_card(ui, client, item, WIDE_W, true) {
+                                    action = Action::Play {
+                                        item: item.clone(),
+                                        start_ticks: None,
+                                    };
                                 }
-                            });
-                            ui.add_space(26.0);
-                        }
-                        for shelf in &data.shelves {
-                            if widgets::shelf_header(
-                                ui,
-                                &shelf.folder.Id,
-                                shelf.folder.name(),
-                                true,
-                            ) {
-                                action = Action::Push(Route::library(&shelf.folder));
                             }
-                            widgets::shelf(ui, &shelf.folder.Id, |ui| {
-                                for item in &shelf.items {
-                                    if widgets::poster_card(ui, client, item, POSTER_W) {
-                                        action = Action::Push(Route::for_item(item));
-                                    }
+                        });
+                        ui.add_space(26.0);
+                    }
+                    for shelf in &data.shelves {
+                        if widgets::shelf_header(ui, &shelf.folder.Id, shelf.folder.name(), true) {
+                            action = Action::Push(Route::library(&shelf.folder));
+                        }
+                        // Thư viện series: card ngang 16:9 như Xem tiếp; còn lại: poster dọc.
+                        let wide = shelf.folder.CollectionType.as_deref() == Some("tvshows");
+                        widgets::shelf(ui, &shelf.folder.Id, |ui| {
+                            for item in &shelf.items {
+                                let clicked = if wide {
+                                    widgets::wide_card(ui, client, item, WIDE_W, true)
+                                } else {
+                                    widgets::poster_card(ui, client, item, POSTER_W)
+                                };
+                                if clicked {
+                                    action = Action::Push(Route::for_item(item));
                                 }
-                            });
-                            ui.add_space(26.0);
-                        }
-                        if data.shelves.is_empty() && data.resume.is_empty() {
-                            widgets::empty_state(ui, "Máy chủ chưa có nội dung video", None, None);
-                        }
-                    });
-            });
+                            }
+                        });
+                        ui.add_space(26.0);
+                    }
+                    if data.shelves.is_empty() && data.resume.is_empty() {
+                        widgets::empty_state(ui, "Máy chủ chưa có nội dung video", None, None);
+                    }
+                });
+        });
         action
     }
 }

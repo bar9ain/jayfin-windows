@@ -51,6 +51,11 @@ pub fn open_target() -> Option<String> {
     std::env::var("JAYFIN_OPEN").ok()
 }
 
+/// `JAYFIN_SCROLL=<px>`: cuộn Home xuống trước khi chụp.
+pub fn scroll_offset() -> Option<f32> {
+    std::env::var("JAYFIN_SCROLL").ok()?.parse().ok()
+}
+
 pub fn window_size() -> Option<[f32; 2]> {
     let v = std::env::var("JAYFIN_WINDOW").ok()?;
     let (w, h) = v.split_once('x')?;

@@ -375,10 +375,17 @@ pub fn wide_card(
 
         // Logo nhỏ góc dưới trái cho phim (như ResumeCard bên iOS).
         if !item.is_episode() {
+            // Chỉ vẽ khi logo đã tải được (logo lỗi/404 → bỏ qua thay vì hiện dấu ⚠).
             if let Some(logo) = item.logo_url(client, 400) {
-                let size = vec2(width * 0.42, height * 0.3);
-                let lr = Rect::from_min_size(rect.left_bottom() + vec2(14.0, -size.y - 22.0), size);
-                Image::new(logo).fit_to_exact_size(size).paint_at(ui, lr);
+                if let Some(img) = image_size(ui.ctx(), &logo).filter(|s| s.x > 0.0 && s.y > 0.0) {
+                    // Co vào khung tối đa, giữ tỉ lệ; neo góc dưới trái.
+                    let max = vec2(width * 0.42, height * 0.3);
+                    let s = (max.x / img.x).min(max.y / img.y);
+                    let size = img * s;
+                    let lr =
+                        Rect::from_min_size(rect.left_bottom() + vec2(14.0, -size.y - 22.0), size);
+                    Image::new(logo).paint_at(ui, lr);
+                }
             }
         }
         if let Some(p) = item.progress() {
@@ -390,7 +397,10 @@ pub fn wide_card(
         if t > 0.0 {
             ui.painter()
                 .rect_filled(rect, RADIUS, Color32::from_black_alpha((60.0 * t) as u8));
-            play_glyph(ui, rect.center(), 24.0, t);
+            // Series mở trang chi tiết, không phát ngay → không vẽ ▶.
+            if !item.is_series() {
+                play_glyph(ui, rect.center(), 24.0, t);
+            }
         }
         card_chrome(ui, rect, t);
         if resp.hovered() {
