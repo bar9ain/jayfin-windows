@@ -42,7 +42,8 @@ Khi port một màn hình, đọc code Swift tương ứng ở `../jayfin/Jayfin
   Tự kiểm tra khi mở bản release; menu máy chủ có "Kiểm tra cập nhật". `JAYFIN_UPDATE_URL` = JSON release giả để thử.
 - `src/main.rs` — `JayfinApp`: thanh trên (logo, thư viện, tìm kiếm, menu máy chủ), stack điều hướng
   (Alt+← / nút chuột Back để quay lại), nhận sự kiện player.
-- `assets/` — logo từ `../jayfin/Design/logo/kit` (lockup nền tối, icon 192px).
+- `assets/` — logo từ `../jayfin/Design/logo/kit` (lockup nền tối, icon 192px). `jayfin.ico` (16–256 px, bo góc, tạo từ
+  `AppIcon-1024.png`) được `build.rs` (crate `winresource`, cần Windows SDK `rc.exe`) nhúng vào exe; trình cài cũng dùng.
 
 ## Quy ước UI
 - Text giao diện tiếng Việt. Accent Jayfin Red `#FF3B30`, nền `BG` gần đen; mọi màu là hằng số ở `theme.rs`
