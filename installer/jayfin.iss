@@ -64,6 +64,10 @@ Source: "{#DllDir}\libmpv-2.dll"; DestDir: "{app}"; Flags: ignoreversion
 Name: "{autoprograms}\Jayfin"; Filename: "{app}\jayfin-windows.exe"
 Name: "{autodesktop}\Jayfin"; Filename: "{app}\jayfin-windows.exe"; Tasks: desktopicon
 
+[Registry]
+; jayfin:// và iina:// do app tự đăng ký khi mở (src\link.rs); ở đây chỉ dọn khi gỡ cài.
+Root: HKCU; Subkey: "Software\Classes\jayfin"; Flags: uninsdeletekey dontcreatekey
+
 [Run]
 Filename: "{app}\jayfin-windows.exe"; Description: "{cm:LaunchProgram,Jayfin}"; Flags: nowait postinstall skipifsilent
 
@@ -71,3 +75,15 @@ Filename: "{app}\jayfin-windows.exe"; Description: "{cm:LaunchProgram,Jayfin}"; 
 ; File tạm của trình tự cập nhật trong app.
 Type: files; Name: "{app}\jayfin-windows.exe.old"
 Type: files; Name: "{app}\jayfin-windows.exe.new"
+
+[Code]
+// iina:// có thể thuộc app khác: chỉ xoá khi đang trỏ tới Jayfin.
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Cmd: String;
+begin
+  if (CurUninstallStep = usUninstall)
+    and RegQueryStringValue(HKCU, 'Software\Classes\iina\shell\open\command', '', Cmd)
+    and (Pos('jayfin-windows.exe', Lowercase(Cmd)) > 0) then
+    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\iina');
+end;

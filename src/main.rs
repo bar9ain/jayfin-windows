@@ -2,6 +2,7 @@
 
 mod image_loader;
 mod jellyfin;
+mod link;
 mod mpv;
 mod player;
 mod settings;
@@ -52,10 +53,12 @@ struct JayfinApp {
     /// Id thư viện đang mở từ tab trên thanh trên.
     active_tab: Option<String>,
     updater: updater::Updater,
+    /// Link phát nhận từ dòng lệnh / bản mở sau (`link.rs`).
+    links: Receiver<link::Link>,
 }
 
 impl JayfinApp {
-    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    fn new(cc: &eframe::CreationContext<'_>, link: Option<link::Link>) -> Self {
         egui_extras::install_image_loaders(&cc.egui_ctx);
         // Thêm sau → được thử trước loader của egui_extras.
         image_loader::SizedImageLoader::install(&cc.egui_ctx);
@@ -65,6 +68,11 @@ impl JayfinApp {
         let sources = client.is_none().then(|| SourcesScreen::new(&store));
         let (player_tx, player_rx) = channel();
         updater::cleanup_old();
+        let (link_tx, links) = channel();
+        if let Some(l) = link {
+            let _ = link_tx.send(l);
+        }
+        link::listen(link_tx, cc.egui_ctx.clone());
         let shot = shot::Shot::from_env();
         let mut updater = updater::Updater::new();
         // Tự kiểm tra khi mở app (bỏ qua bản debug và khi đang chụp màn hình).
@@ -87,6 +95,7 @@ impl JayfinApp {
             open: shot::open_target(),
             active_tab: None,
             updater,
+            links,
         }
     }
 
@@ -135,7 +144,15 @@ impl JayfinApp {
             self.player_tx.clone(),
             ctx,
         ) {
-            Ok(p) => self.player = Some(ui::player::PlayerView::new(p, &client, ctx)),
+            Ok(p) => self.player = Some(ui::player::PlayerView::new(p, Some(&client), ctx)),
+            Err(e) => self.toast = Some(e),
+        }
+    }
+
+    fn play_link(&mut self, ctx: &egui::Context, link: link::Link) {
+        self.player = None;
+        match player::start_link(link, self.hwdec, self.player_tx.clone(), ctx) {
+            Ok(p) => self.player = Some(ui::player::PlayerView::new(p, None, ctx)),
             Err(e) => self.toast = Some(e),
         }
     }
@@ -512,6 +529,21 @@ impl eframe::App for JayfinApp {
                 _ => {}
             }
         }
+        // Link từ trình duyệt, hoặc Ctrl+V một link khi không gõ trong ô chữ.
+        if let Some(l) = self.links.try_iter().last() {
+            self.play_link(&ctx, l);
+        }
+        if !ctx.egui_wants_keyboard_input() {
+            let pasted = ctx.input(|i| {
+                i.events.iter().find_map(|e| match e {
+                    egui::Event::Paste(s) => link::parse(s),
+                    _ => None,
+                })
+            });
+            if let Some(l) = pasted {
+                self.play_link(&ctx, l);
+            }
+        }
         // Sự kiện từ player: xem xong → làm mới tiến độ.
         while let Ok(ev) = self.player_rx.try_recv() {
             match ev {
@@ -599,6 +631,18 @@ impl eframe::App for JayfinApp {
 }
 
 fn main() -> eframe::Result {
+    let link = std::env::args()
+        .skip(1)
+        .find_map(|a| link::parse(&a).map(|l| (a, l)));
+    if let Some((raw, _)) = &link
+        && link::forward_to_running(raw)
+    {
+        return Ok(());
+    }
+    // Bản debug không giành scheme của bản đã cài.
+    if !cfg!(debug_assertions) {
+        link::register_schemes();
+    }
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-192.png"))
         .unwrap_or_default();
     let options = eframe::NativeOptions {
@@ -613,6 +657,6 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Jayfin",
         options,
-        Box::new(|cc| Ok(Box::new(JayfinApp::new(cc)))),
+        Box::new(|cc| Ok(Box::new(JayfinApp::new(cc, link.map(|l| l.1))))),
     )
 }

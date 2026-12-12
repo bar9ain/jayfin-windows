@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 
 use crate::jellyfin::{BaseItem, Client, MediaSourceInfo, PlaybackReport, ReportKind};
+use crate::link::Link;
 use crate::mpv::{self, Mpv, RenderContext};
 
 const TICKS_PER_SEC: f64 = 10_000_000.0;
@@ -80,6 +81,39 @@ pub fn start(
     events: Sender<PlayerEvent>,
     ctx: &egui::Context,
 ) -> Result<Player, String> {
+    let item = req.item.clone();
+    open(item, hwdec, events, ctx, move |mpv, session, ctx| {
+        run(&client, &req, mpv, session, ctx)
+    })
+}
+
+/// Phát link ngoài (EDL / video http), không gắn với máy chủ nên không báo tiến độ.
+pub fn start_link(
+    link: Link,
+    hwdec: bool,
+    events: Sender<PlayerEvent>,
+    ctx: &egui::Context,
+) -> Result<Player, String> {
+    let item = BaseItem {
+        Name: Some(link.title.clone()),
+        ..Default::default()
+    };
+    open(item, hwdec, events, ctx, move |mpv, _, _| {
+        for (k, v) in &link.options {
+            let _ = mpv.set_property(k, v);
+        }
+        play_loop(mpv, &link.url, 0.0, |_| {})
+    })
+}
+
+/// Tạo mpv + render context rồi chạy `job` ở thread nền.
+fn open(
+    item: BaseItem,
+    hwdec: bool,
+    events: Sender<PlayerEvent>,
+    ctx: &egui::Context,
+    job: impl FnOnce(&Mpv, &Mutex<Session>, &egui::Context) -> Result<(), String> + Send + 'static,
+) -> Result<Player, String> {
     mpv::available()?;
     let ua = format!("Jayfin/{} (Windows)", crate::jellyfin::VERSION);
     let mpv = Arc::new(Mpv::new(&[
@@ -113,14 +147,14 @@ pub fn start(
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let player = Player {
         id,
-        item: req.item.clone(),
+        item,
         mpv: mpv.clone(),
         render: Arc::new(Mutex::new(Some(render))),
         session: session.clone(),
     };
     let ctx = ctx.clone();
     std::thread::spawn(move || {
-        if let Err(e) = run(&client, &req, &mpv, &session, &ctx) {
+        if let Err(e) = job(&mpv, &session, &ctx) {
             let _ = events.send(PlayerEvent::Error(e));
         }
         let _ = events.send(PlayerEvent::Finished(id));
@@ -199,7 +233,7 @@ impl Player {
     pub fn set_volume(&self, v: f64) {
         let _ = self
             .mpv
-            .set_property("volume", &format!("{}", v.clamp(0.0, 200.0).round()));
+            .set_property("volume", &format!("{}", v.clamp(0.0, 300.0).round()));
         let _ = self.mpv.set_property("mute", "no");
     }
 
@@ -255,7 +289,8 @@ impl Player {
                     (None, None) => format!("Track {id}"),
                 };
                 let mut detail = vec![];
-                if let Some(c) = p("codec") {
+                // Track EDL `!delay_open` chưa mở thì codec là "null".
+                if let Some(c) = p("codec").filter(|c| c != "null") {
                     detail.push(codec_label(&c));
                 }
                 if kind == "audio"
@@ -356,10 +391,6 @@ fn run(
         .or_else(|| item.UserData.as_ref().and_then(|u| u.PlaybackPositionTicks))
         .filter(|t| *t > 0)
         .unwrap_or(0);
-    let start = format!("start={}", start_ticks as f64 / TICKS_PER_SEC);
-    mpv.request_log_messages("warn");
-    mpv.command(&["loadfile", &url, "replace", "-1", &start])?;
-
     let runtime = source.RunTimeTicks.or(item.RunTimeTicks);
     let report = |pos: f64, paused: bool| PlaybackReport {
         ItemId: item.Id.clone(),
@@ -372,8 +403,31 @@ fn run(
         PlayMethod: "DirectPlay",
     };
 
+    let start = start_ticks as f64 / TICKS_PER_SEC;
+    play_loop(mpv, &url, start, |step| match step {
+        Step::Loaded => attach_external_tracks(client, &source, mpv),
+        Step::Started(pos) => client.report(ReportKind::Start, &report(pos, false)),
+        Step::Progress(pos, paused) => client.report(ReportKind::Progress, &report(pos, paused)),
+        Step::Stopped(pos) => client.report(ReportKind::Stopped, &report(pos, false)),
+    })
+}
+
+/// Mốc của phiên phát (vị trí tính bằng giây).
+enum Step {
+    /// File vừa mở (kể cả khi mở lại sau lỗi).
+    Loaded,
+    Started(f64),
+    Progress(f64, bool),
+    Stopped(f64),
+}
+
+/// Mở `url` và xử lý sự kiện mpv tới khi phát xong / đóng.
+fn play_loop(mpv: &Mpv, url: &str, start: f64, mut on: impl FnMut(Step)) -> Result<(), String> {
+    mpv.request_log_messages("warn");
+    mpv.command(&["loadfile", url, "replace", "-1", &format!("start={start}")])?;
+
     let mut started = false;
-    let mut last_pos = start_ticks as f64 / TICKS_PER_SEC;
+    let mut last_pos = start;
     let mut last_report = Instant::now();
     let mut retries = 0;
     // Vài cảnh báo/lỗi gần nhất của mpv, kèm vào thông báo khi phát thất bại.
@@ -382,10 +436,10 @@ fn run(
     loop {
         match mpv.next_event(1.0) {
             mpv::Event::Other(mpv::EVENT_FILE_LOADED) => {
-                attach_external_tracks(client, &source, mpv);
+                on(Step::Loaded);
                 if !started {
                     started = true;
-                    client.report(ReportKind::Start, &report(last_pos, false));
+                    on(Step::Started(last_pos));
                     last_report = Instant::now();
                 }
             }
@@ -400,7 +454,7 @@ fn run(
                 retries += 1;
                 std::thread::sleep(Duration::from_millis(800));
                 let start = format!("start={last_pos}");
-                if mpv.command(&["loadfile", &url, "replace", "-1", &start]).is_err() {
+                if mpv.command(&["loadfile", url, "replace", "-1", &start]).is_err() {
                     failure = err;
                     break;
                 }
@@ -416,17 +470,19 @@ fn run(
             last_pos = p;
         }
         if started && last_report.elapsed() >= PROGRESS_EVERY {
-            let paused = mpv.get_flag("pause");
-            client.report(ReportKind::Progress, &report(last_pos, paused));
+            on(Step::Progress(last_pos, mpv.get_flag("pause")));
             last_report = Instant::now();
         }
     }
     if started {
-        client.report(ReportKind::Stopped, &report(last_pos, false));
+        on(Step::Stopped(last_pos));
     }
     if let Some(err) = failure {
-        let detail = recent.last().map(|l| format!("
-{l}")).unwrap_or_default();
+        let detail = recent
+            .last()
+            // Link EDL rất dài: cắt bớt để vừa khung thông báo.
+            .map(|l| format!("\n{}", l.chars().take(200).collect::<String>()))
+            .unwrap_or_default();
         return Err(format!("Không phát được: {err}{detail}"));
     }
     Ok(())

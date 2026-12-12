@@ -71,10 +71,10 @@ pub struct PlayerView {
 }
 
 impl PlayerView {
-    pub fn new(player: Player, client: &Client, ctx: &egui::Context) -> Self {
+    pub fn new(player: Player, client: Option<&Client>, ctx: &egui::Context) -> Self {
         let item = player.item.clone();
-        let neighbors = match (&item.SeriesId, &item.SeasonId) {
-            (Some(series), Some(season)) if item.is_episode() => {
+        let neighbors = match (client, &item.SeriesId, &item.SeasonId) {
+            (Some(client), Some(series), Some(season)) if item.is_episode() => {
                 let (c, series, season, id) = (
                     client.clone(),
                     series.clone(),
@@ -96,8 +96,8 @@ impl PlayerView {
             _ => None,
         };
         let rating = item.OfficialRating.clone().filter(|r| !r.is_empty());
-        let rating_task = match (&rating, &item.SeriesId) {
-            (None, Some(series)) if item.is_episode() => {
+        let rating_task = match (client, &rating, &item.SeriesId) {
+            (Some(client), None, Some(series)) if item.is_episode() => {
                 let (c, series) = (client.clone(), series.clone());
                 Some(Task::spawn(ctx, move || {
                     Ok(c.item(&series)?.OfficialRating.filter(|r| !r.is_empty()))
@@ -346,7 +346,7 @@ impl PlayerView {
         if up || down {
             let v = self.player.volume() + if up { 5.0 } else { -5.0 };
             self.player.set_volume(v);
-            self.flash(format!("Âm lượng {}%", v.clamp(0.0, 200.0).round()));
+            self.flash(format!("Âm lượng {}%", v.clamp(0.0, 300.0).round()));
         }
         if m {
             self.player.toggle_mute();

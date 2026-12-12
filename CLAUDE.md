@@ -31,6 +31,10 @@ Khi port một màn hình, đọc code Swift tương ứng ở `../jayfin/Jayfin
 - `src/player.rs` — phiên phát: PlaybackInfo → stream `Videos/{id}/stream.{ext}?Static=true` → mpv,
   gắn phụ đề/audio ngoài sau FILE_LOADED (bật phụ đề ngoài mặc định, không có thì cái đầu — như iOS), báo tiến độ
   mỗi 10s, Stopped khi đóng. `Player` phải drop trên thread UI (huỷ render context trước khi tắt mpv).
+- `src/link.rs` — link phát ngoài theo `../vcine/src/lib/iina.ts`: `iina://open?url=<EDL>&mpv_*=…` (cũng nhận `jayfin://open?…`,
+  URL http(s) trần, Ctrl+V) → `player::start_link`, vào thẳng player, không cần máy chủ, không báo tiến độ. Chỉ nhận URL http(s) và
+  option mpv trong `ALLOWED` (trang web nào cũng gọi được link). App đang chạy thì nhận link qua TCP 127.0.0.1:47812. Bản release
+  tự đăng ký scheme trong HKCU khi mở; bản debug thì không (truyền link làm tham số dòng lệnh để thử).
 - `src/settings.rs` — kiểu phụ đề (`%APPDATA%Jayfinsubtitle-style.json`) → option `sub-*` của mpv.
 - `src/ui/` — `home` (hero + Xem tiếp + hàng theo thư viện), `library` (lưới phân trang + sắp xếp, dùng cả
   cho tìm kiếm), `detail` (phim / series với mùa + tập), `sources` (danh sách + form máy chủ), `widgets`.
